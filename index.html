@@ -14,6 +14,7 @@
 <body>
 <header id="topbar">
   <button id="sidebarToggle" class="icon-btn" title="Toggle files" aria-label="Toggle files">☰</button>
+  <button id="agentShowBtn" class="icon-btn" title="Toggle agent panel" aria-label="Toggle agent panel">🤖</button>
   <div class="brand">
     <div class="logo" aria-hidden="true">
       <span></span><span></span><span></span><span></span>
@@ -36,6 +37,25 @@
   <button id="githubLoginBtn" class="btn primary">Login with GitHub</button>
   <button id="settingsBtn" class="btn ghost">⚙ Connect GitHub</button>
 </header>
+
+<div id="loginBanner" class="login-banner hidden" role="region" aria-label="GitHub login">
+  <div id="bannerDeviceBox">
+    <span>Enter this code at GitHub:</span>
+    <span id="bannerDeviceCode" class="device-code">—</span>
+    <a id="bannerDeviceVerifyLink" href="https://github.com/login/device" target="_blank" rel="noopener">Open github.com/login/device ↗</a>
+    <span id="bannerDeviceStatus" class="hint">Waiting for approval…</span>
+    <button type="button" id="bannerDeviceCancelBtn" class="mini-btn">Cancel sign-in</button>
+  </div>
+  <div id="bannerFallback" class="hidden">
+    <label class="field-label" for="bannerProxyInput">OAuth proxy URL (free worker.js — see README)</label>
+    <input id="bannerProxyInput" type="text" placeholder="https://your-worker.workers.dev">
+    <button type="button" id="bannerProxyRetryBtn" class="btn ghost">Save proxy &amp; retry login</button>
+    <button type="button" id="bannerMakeTokenBtn" class="btn ghost">Create token on GitHub ↗</button>
+    <label class="field-label" for="bannerTokenInput">…or paste a token (repo + workflow scopes)</label>
+    <input id="bannerTokenInput" type="password" placeholder="ghp_…">
+    <button type="button" id="bannerConnectBtn" class="btn primary">Connect</button>
+  </div>
+</div>
 
 <div id="layout">
   <aside id="sidebar">
