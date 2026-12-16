@@ -43,12 +43,57 @@ const state = {
 
 function toast(msg) {
   const t = $('toast');
+  if (!t) return;
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.classList.add('hidden'), 3200);
 }
+// Never leave an error silent: surface script errors and rejected promises.
+window.addEventListener('error', (e) => toast('Error: ' + (e.message || 'unexpected')));
+window.addEventListener('unhandledrejection', (e) => toast('Error: ' + ((e.reason && e.reason.message) || e.reason || 'failed')));
 function setStatus(msg) { $('statusText').textContent = msg; }
+
+/* ---------------- Visible-feedback helpers ---------------- */
+// Wrap any button handler: async failures must always show something.
+function safe(fn, label) {
+  return async (...args) => {
+    try { return await fn(...args); }
+    catch (e) { toast(`${label} failed: ${e.message || e}`); setStatus(`${label} failed`); }
+  };
+}
+function requireToken() {
+  if (!state.token) {
+    toast('Connect GitHub first — tap "Login with GitHub" (top) or ⚙ Connect.');
+    openSettings();
+    return false;
+  }
+  return true;
+}
+function setDeviceStatus(msg) {
+  $('deviceStatus').textContent = msg;
+  $('bannerDeviceStatus').textContent = msg;
+}
+function showLoginBanner() {
+  $('loginBanner').classList.remove('hidden');
+  $('loginBanner').scrollIntoView({ block: 'nearest' });
+}
+function hideLoginBanner() { $('loginBanner').classList.add('hidden'); }
+function showBannerFallback() {
+  showLoginBanner();
+  $('bannerFallback').classList.remove('hidden');
+  $('bannerProxyInput').value = state.proxyUrl || '';
+  if (!$('bannerTokenInput').value) $('bannerTokenInput').value = state.token || '';
+}
+function syncBannerFromSettings() {
+  $('bannerProxyInput').value = $('proxyInput').value || '';
+  $('bannerTokenInput').value = $('tokenInput').value || '';
+}
+function syncSettingsFromBanner() {
+  $('proxyInput').value = $('bannerProxyInput').value.trim();
+  $('tokenInput').value = $('bannerTokenInput').value.trim();
+}
+function togglePanel(id) { $(id).classList.toggle('closed'); }
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -116,7 +161,7 @@ function initMonaco() {
       if (!state.dirty) { state.dirty = true; updateFileInfo(); }
     });
     if (state.pendingOpen) { const p = state.pendingOpen; state.pendingOpen = null; openFile(p); }
-  });
+  }, () => toast('Editor failed to load — check connection and reload'));
 }
 function showEditor() {
   $('welcome').classList.add('hidden');
@@ -133,6 +178,7 @@ async function validateAndLoad() {
   } catch (e) {
     setStatus(`Connect failed: ${e.message}`);
     $('settingsError').textContent = `Token rejected: ${e.message}`;
+    toast(`Connect failed: ${e.message}`);
     return false;
   }
   $('userChip').textContent = `@${state.user.login}`;
@@ -228,7 +274,7 @@ function renderTree() {
       el.className = 'tree-name' + (state.current?.path === path ? ' active' : '');
       el.textContent = name;
       el.title = path;
-      el.onclick = () => openFile(path);
+      el.onclick = () => safe(() => openFile(path), 'Open file')();
       parent.append(el);
     }
   }
@@ -238,7 +284,7 @@ function renderTree() {
 
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|apk|aab|zip|jar|so|dll|exe|pdf|mp3|mp4|wav|woff2?|ttf|otf|gz|xz|7z)$/i;
 async function openFile(path) {
-  if (!state.repo || !state.branch) return;
+  if (!state.repo || !state.branch) { toast('Pick a repo + branch first (top bar), then open a file.'); return; }
   setStatus(`Opening ${path}…`);
   try {
     const data = await api(`/repos/${state.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(state.branch)}`);
@@ -280,7 +326,7 @@ function updateFileInfo() {
 }
 
 async function saveCurrent() {
-  if (!state.current || !state.model) { toast('Open a text file first'); return; }
+  if (!state.current || !state.model) { toast('Open a text file first (tap a file in the tree).'); return; }
   const text = state.model.getValue();
   const message = prompt(`Commit message for ${state.current.path}:`, `Update ${state.current.path.split('/').pop()}`);
   if (message === null) return;
@@ -318,7 +364,7 @@ async function newFile() {
 }
 
 async function deleteCurrent() {
-  if (!state.current) return;
+  if (!state.current) { toast('Open a file first, then Delete.'); return; }
   if (!confirm(`Delete ${state.current.path} on branch ${state.branch}? This commits the deletion to GitHub.`)) return;
   try {
     await api(`/repos/${state.repo}/contents/${state.current.path.split('/').map(encodeURIComponent).join('/')}`, {
@@ -350,7 +396,9 @@ async function loadWorkflows() {
       btn.className = 'mini-btn';
       btn.textContent = '▶ Run';
       btn.title = `Dispatch ${w.path} on ${state.branch}`;
-      btn.onclick = async () => {
+      btn.onclick = safe(async () => {
+        if (!state.token) { toast('Connect GitHub first — tap "Login with GitHub" (top) or ⚙ Connect.'); openSettings(); return; }
+        if (!state.repo || !state.branch) { toast('Pick a repo + branch first (top bar), then Run.'); return; }
         btn.disabled = true;
         try {
           await api(`/repos/${state.repo}/actions/workflows/${encodeURIComponent(w.path.split('/').pop())}/dispatches`, {
@@ -359,8 +407,8 @@ async function loadWorkflows() {
           toast('Workflow dispatched ✓');
           await loadRuns();
         } catch (e) { toast(`Dispatch failed: ${e.message}`); }
-        btn.disabled = false;
-      };
+        finally { btn.disabled = false; }
+      }, 'Run workflow');
       row.append(name, btn);
       host.append(row);
     }
@@ -378,7 +426,7 @@ async function loadRuns() {
       el.className = 'run-item';
       const icon = run.status !== 'completed' ? '⏳' : run.conclusion === 'success' ? '✅' : run.conclusion === 'cancelled' ? '⊘' : '❌';
       el.innerHTML = `<span class="${run.conclusion ? 'run-conclusion-' + run.conclusion : ''}">${icon}</span> ${esc(run.name || run.display_title || 'Run')} <span style="color:var(--muted)">#${run.id}</span>`;
-      el.onclick = () => showRunLog(run);
+      el.onclick = () => safe(() => showRunLog(run), 'Load log')();
       host.append(el);
     }
     if (!host.children.length) host.innerHTML = '<div class="hint">No runs yet.</div>';
@@ -399,6 +447,7 @@ async function showRunLog(run) {
     $('logText').textContent = await files[0].async('string');
   } catch (e) {
     $('logText').textContent = `Could not load logs: ${e.message}\nOpen the run on GitHub:\nhttps://github.com/${state.repo}/actions/runs/${run.id}`;
+    toast('Could not load log — see the pane for a GitHub link.');
   }
 }
 
@@ -461,7 +510,7 @@ function stopThreadPolling() {
 }
 
 async function sendAgent() {
-  if (!state.token) { openSettings(); return; }
+  if (!state.token) { toast('Connect GitHub first — tap "Login with GitHub" (top) or ⚙ Connect.'); openSettings(); return; }
   const text = $('agentPrompt').value.trim();
   if (!text) { toast('Write a message first'); return; }
   const mode = $('agentMode').value;
@@ -498,9 +547,10 @@ End your summary with SPEC-READY and the spec folder path.${ctx.length ? `\n\n(C
     toast('Sent to the bot ✓');
   } catch (e) {
     toast(`Send failed: ${e.message}`);
+  } finally {
+    $('sendAgentBtn').disabled = false;
+    $('sendAgentBtn').textContent = 'Send to agent';
   }
-  $('sendAgentBtn').disabled = false;
-  $('sendAgentBtn').textContent = 'Send to agent';
 }
 
 /* ---------------- GitHub login (device flow, no secret) ----------------
@@ -536,8 +586,11 @@ async function startDeviceLogin() {
   state.devicePollCancelled = false;
   $('settingsError').textContent = '';
   $('deviceLoginBox').classList.remove('hidden');
+  $('bannerFallback').classList.add('hidden');
+  showLoginBanner();
   $('deviceCode').textContent = '…';
-  $('deviceStatus').textContent = 'Asking GitHub for a device code…';
+  $('bannerDeviceCode').textContent = '…';
+  setDeviceStatus('Asking GitHub for a device code…');
   let dev;
   try {
     // GitHub Apps take their permissions from the app registration (no
@@ -547,24 +600,31 @@ async function startDeviceLogin() {
     if (clientId !== DEFAULT_GITHUB_CLIENT_ID) params.scope = 'repo workflow';
     dev = await devicePost('/login/device/code', params);
   } catch (e) {
-    $('deviceStatus').textContent = state.proxyUrl
+    setDeviceStatus(state.proxyUrl
       ? `Could not reach the proxy/GitHub (${e.message}). Check the proxy URL, or paste a token below instead.`
-      : 'GitHub blocks this call from websites (no CORS headers — this is expected). Two options: deploy the free proxy from worker.js in the repo and paste its URL above, or use Create-token/Paste token below. No code can appear until one of those works.';
+      : 'GitHub blocks this call from websites (no CORS headers — this is expected). Two options: deploy the free proxy from worker.js in the repo and paste its URL above, or use Create-token/Paste token below. No code can appear until one of those works.');
+    showBannerFallback();
+    toast('GitHub login blocked — use the proxy URL or Create-token + paste a token in the banner.');
     return;
   }
   if (!dev.device_code) {
-    $('deviceStatus').textContent = `GitHub refused: ${dev.error_description || dev.error || 'unknown error'}. Is Device Flow enabled on the OAuth app?`;
+    setDeviceStatus(`GitHub refused: ${dev.error_description || dev.error || 'unknown error'}. Is Device Flow enabled on the OAuth app?`);
+    showBannerFallback();
     return;
   }
   $('deviceCode').textContent = dev.user_code || '—';
+  $('bannerDeviceCode').textContent = dev.user_code || '—';
   // One tap to approve: GitHub returns a prefilled verification link for
   // GitHub Apps (verification_uri_complete); fall back to appending the
   // user code so the device page opens with it already entered.
   const baseVerify = dev.verification_uri || 'https://github.com/login/device';
-  $('deviceVerifyLink').href = dev.verification_uri_complete ||
+  const verifyUrl = dev.verification_uri_complete ||
     (dev.user_code ? `${baseVerify}?user_code=${encodeURIComponent(dev.user_code)}` : baseVerify);
+  $('deviceVerifyLink').href = verifyUrl;
+  $('bannerDeviceVerifyLink').href = verifyUrl;
   $('deviceVerifyLink').textContent = 'Tap to approve on GitHub ↗';
-  $('deviceStatus').textContent = 'Approve in GitHub — this page will sign you in automatically…';
+  $('bannerDeviceVerifyLink').textContent = 'Tap to approve on GitHub ↗';
+  setDeviceStatus('Approve in GitHub — this page will sign you in automatically…');
   let interval = Math.max(5, dev.interval || 5);
   const deadline = Date.now() + (dev.expires_in || 900) * 1000;
   while (!state.devicePollCancelled && Date.now() < deadline) {
@@ -581,20 +641,31 @@ async function startDeviceLogin() {
     if (tok.access_token) {
       state.token = tok.access_token;
       localStorage.setItem(LS.token, tok.access_token);
-      $('deviceStatus').textContent = 'Approved ✓ Signing you in…';
+      setDeviceStatus('Approved ✓ Signing you in…');
       const ok = await validateAndLoad();
-      if (ok) { $('settingsDialog').close(); toast('Logged in with GitHub ✓'); }
+      if (ok) {
+        hideLoginBanner();
+        if ($('settingsDialog').open) $('settingsDialog').close();
+        toast('Logged in with GitHub ✓');
+      } else {
+        setDeviceStatus('Approved on GitHub, but connect failed — paste a token below or try again.');
+        showBannerFallback();
+      }
       return;
     }
     if (tok.error === 'slow_down') interval += 5;
-    else if (tok.error === 'access_denied') { $('deviceStatus').textContent = 'Cancelled on GitHub. You can try again.'; return; }
-    else if (tok.error === 'expired_token') { $('deviceStatus').textContent = 'Code expired — tap Login with GitHub to get a fresh code.'; return; }
+    else if (tok.error === 'access_denied') { setDeviceStatus('Cancelled on GitHub. You can try again.'); showBannerFallback(); return; }
+    else if (tok.error === 'expired_token') { setDeviceStatus('Code expired — tap Login with GitHub to get a fresh code.'); showBannerFallback(); return; }
     else if (tok.error && tok.error !== 'authorization_pending') {
-      $('deviceStatus').textContent = `GitHub: ${tok.error_description || tok.error}. You can also paste a token below.`;
+      setDeviceStatus(`GitHub: ${tok.error_description || tok.error}. You can also paste a token below.`);
+      showBannerFallback();
       return;
     }
   }
-  if (!state.devicePollCancelled) $('deviceStatus').textContent = 'Timed out waiting for approval — tap Login with GitHub to retry.';
+  if (!state.devicePollCancelled) {
+    setDeviceStatus('Timed out waiting for approval — tap Login with GitHub to retry.');
+    showBannerFallback();
+  }
 }
 
 /* ---------------- Spec mode (Kiro-style flow via bot) ---------------- */
@@ -632,14 +703,24 @@ function detectSpec() {
 }
 
 /* ---------------- Settings ---------------- */
-function openSettings() {
+function fillSettingsFields() {
   $('tokenInput').value = state.token;
   $('clientIdInput').value = validClientId(state.clientId) ? state.clientId : DEFAULT_GITHUB_CLIENT_ID;
   $('proxyInput').value = state.proxyUrl || '';
   $('consoleRepoInput').value = state.consoleRepo;
   $('consoleIssueInput').value = state.consoleIssue;
   $('settingsError').textContent = '';
-  $('settingsDialog').showModal();
+  syncBannerFromSettings();
+}
+function openSettings() {
+  fillSettingsFields();
+  if (!$('settingsDialog').open) $('settingsDialog').showModal();
+}
+function cancelDeviceLogin() {
+  state.devicePollCancelled = true;
+  setDeviceStatus('Sign-in cancelled.');
+  $('bannerFallback').classList.add('hidden');
+  toast('GitHub sign-in cancelled.');
 }
 async function saveSettings(ev) {
   ev.preventDefault();
@@ -656,7 +737,7 @@ async function saveSettings(ev) {
     localStorage.setItem(LS.consoleRepo, state.consoleRepo);
     localStorage.setItem(LS.consoleIssue, state.consoleIssue);
     $('settingsError').textContent = '';
-    $('settingsDialog').close();
+    if ($('settingsDialog').open) $('settingsDialog').close();
     toast('Settings saved. Paste a token or use Login with GitHub to connect.');
     return;
   }
@@ -665,7 +746,13 @@ async function saveSettings(ev) {
   localStorage.setItem(LS.consoleRepo, state.consoleRepo);
   localStorage.setItem(LS.consoleIssue, state.consoleIssue);
   const ok = await validateAndLoad();
-  if (ok) { $('settingsDialog').close(); toast('Connected ✓'); }
+  if (ok) {
+    if ($('settingsDialog').open) $('settingsDialog').close();
+    hideLoginBanner();
+    toast('Connected ✓');
+  } else {
+    toast('Connect failed — check the token and try again.');
+  }
 }
 function disconnect() {
   localStorage.removeItem(LS.token);
@@ -676,58 +763,87 @@ function disconnect() {
   $('branchSelect').innerHTML = '<option value="">branch</option>';
   $('fileTree').innerHTML = '';
   setStatus('Disconnected. Token removed from this browser.');
-  $('settingsDialog').close();
+  hideLoginBanner();
+  if ($('settingsDialog').open) $('settingsDialog').close();
+  toast('Disconnected ✓');
 }
 
 /* ---------------- Wire up ---------------- */
 function wire() {
-  $('settingsBtn').onclick = openSettings;
-  $('githubLoginBtn').onclick = () => { openSettings(); startDeviceLogin(); };
-  $('deviceLoginBtn').onclick = startDeviceLogin;
-  $('makeTokenBtn').onclick = () => {
+  $('settingsBtn').onclick = safe(openSettings, 'Open settings');
+  $('githubLoginBtn').onclick = safe(async () => {
+    if ($('settingsDialog').open) $('settingsDialog').close();
+    fillSettingsFields();
+    await startDeviceLogin();
+  }, 'Login with GitHub');
+  $('deviceLoginBtn').onclick = safe(startDeviceLogin, 'Login with GitHub');
+  const openTokenPage = (focusId) => {
     window.open('https://github.com/settings/tokens/new?description=OC%20Console%20Web&scopes=repo,workflow', '_blank');
     toast('Generate the token on GitHub, copy it, then paste it below and Connect.');
-    setTimeout(() => $('tokenInput').focus(), 300);
+    setTimeout(() => $(focusId).focus(), 300);
   };
-  $('deviceCancelBtn').onclick = () => { state.devicePollCancelled = true; $('deviceStatus').textContent = 'Sign-in cancelled.'; };
-  $('approveSpecBtn').onclick = async () => {
-    if (!state.specSlug) return;
+  $('makeTokenBtn').onclick = () => openTokenPage('tokenInput');
+  $('bannerMakeTokenBtn').onclick = () => openTokenPage('bannerTokenInput');
+  $('bannerProxyRetryBtn').onclick = safe(async () => { syncSettingsFromBanner(); await startDeviceLogin(); }, 'Proxy retry');
+  $('bannerConnectBtn').onclick = safe(async () => { syncSettingsFromBanner(); $('settingsForm').requestSubmit(); }, 'Connect');
+  $('deviceCancelBtn').onclick = cancelDeviceLogin;
+  $('bannerDeviceCancelBtn').onclick = cancelDeviceLogin;
+  $('approveSpecBtn').onclick = safe(async () => {
+    if (!requireToken()) return;
+    if (!state.specSlug) { toast('No spec yet — choose Spec mode and describe the feature first.'); return; }
     const slug = state.specSlug;
     $('agentPrompt').value = `Approved spec at .kiro/specs/${slug}/. Implement tasks.md in order: smallest safe changes per task, run tests per task, tick off tasks in tasks.md as you complete them. Do not start anything not in the spec.`;
     $('agentMode').value = 'task';
     await sendAgent();
-  };
-  $('welcomeConnectBtn').onclick = openSettings;
-  $('cancelSettingsBtn').onclick = () => $('settingsDialog').close();
-  $('disconnectBtn').onclick = disconnect;
-  $('settingsForm').addEventListener('submit', saveSettings);
-  $('repoSelect').onchange = async (e) => {
+  }, 'Approve spec');
+  $('welcomeConnectBtn').onclick = safe(openSettings, 'Open settings');
+  $('cancelSettingsBtn').onclick = () => { if ($('settingsDialog').open) $('settingsDialog').close(); };
+  $('disconnectBtn').onclick = safe(disconnect, 'Disconnect');
+  $('settingsForm').addEventListener('submit', safe(saveSettings, 'Connect'));
+  $('repoSelect').onchange = safe(async (e) => {
     state.repo = e.target.value;
     state.current = null;
     $('activeTabLabel').textContent = 'Welcome';
     if (!state.repo) return;
-    try {
-      const info = await api(`/repos/${state.repo}`);
-      await loadBranches(info.default_branch || '');
-    } catch (err) { toast(`Could not load repo: ${err.message}`); }
-  };
-  $('branchSelect').onchange = () => { state.branch = $('branchSelect').value; loadTree(); loadWorkflows(); loadRuns(); };
+    const info = await api(`/repos/${state.repo}`);
+    await loadBranches(info.default_branch || '');
+  }, 'Load repo');
+  $('branchSelect').onchange = safe(async () => {
+    state.branch = $('branchSelect').value;
+    if (!state.branch) { toast('Pick a branch first.'); return; }
+    await loadTree();
+    loadWorkflows();
+    loadRuns();
+  }, 'Load branch');
   $('fileSearch').oninput = renderTree;
-  $('refreshTreeBtn').onclick = loadTree;
-  $('newFileBtn').onclick = newFile;
-  $('sidebarToggle').onclick = () => $('sidebar').classList.toggle('closed');
-  $('agentToggle').onclick = () => $('agentPanel').classList.toggle('closed');
-  $('sendAgentBtn').onclick = sendAgent;
-  $('refreshThreadBtn').onclick = () => loadThread(true);
+  $('refreshTreeBtn').onclick = safe(async () => {
+    if (!requireToken()) return;
+    if (!state.repo || !state.branch) { toast('Pick a repo + branch first (top bar), then Refresh.'); return; }
+    await loadTree();
+  }, 'Refresh files');
+  $('newFileBtn').onclick = safe(async () => { if (!requireToken()) return; await newFile(); }, 'New file');
+  $('sidebarToggle').onclick = () => togglePanel('sidebar');
+  $('agentToggle').onclick = () => togglePanel('agentPanel');
+  $('agentShowBtn').onclick = () => togglePanel('agentPanel');
+  $('sendAgentBtn').onclick = safe(sendAgent, 'Send to agent');
+  $('refreshThreadBtn').onclick = safe(async () => {
+    if (!requireToken()) return;
+    await loadThread(true);
+    toast('Conversation refreshed ✓');
+  }, 'Refresh conversation');
   $('logCloseBtn').onclick = () => $('logPane').classList.add('hidden');
   $('tabAgent').onclick = () => { $('tabAgent').classList.add('active'); $('tabChatLog').classList.remove('active'); $('paneAgent').classList.remove('hidden'); $('paneChatLog').classList.add('hidden'); };
-  $('tabChatLog').onclick = () => { $('tabChatLog').classList.add('active'); $('tabAgent').classList.remove('active'); $('paneChatLog').classList.remove('hidden'); $('paneAgent').classList.add('hidden'); loadThread(true); };
+  $('tabChatLog').onclick = safe(async () => {
+    $('tabChatLog').classList.add('active'); $('tabAgent').classList.remove('active'); $('paneChatLog').classList.remove('hidden'); $('paneAgent').classList.add('hidden');
+    if (!state.token) { toast('Connect GitHub first — tap "Login with GitHub" (top) or ⚙ Connect.'); return; }
+    await loadThread(true);
+  }, 'Conversation');
   window.addEventListener('beforeunload', (e) => { if (state.dirty) e.preventDefault(); });
   // dyn save/delete buttons in the tab bar
   const saveBtn = document.createElement('button');
-  saveBtn.className = 'mini-btn'; saveBtn.textContent = 'Save (Ctrl+S)'; saveBtn.onclick = saveCurrent;
+  saveBtn.className = 'mini-btn'; saveBtn.textContent = 'Save (Ctrl+S)'; saveBtn.onclick = safe(saveCurrent, 'Save');
   const delBtn = document.createElement('button');
-  delBtn.className = 'mini-btn'; delBtn.textContent = 'Delete file'; delBtn.onclick = deleteCurrent;
+  delBtn.className = 'mini-btn'; delBtn.textContent = 'Delete file'; delBtn.onclick = safe(deleteCurrent, 'Delete');
   const holder = document.createElement('span');
   holder.style.marginLeft = 'auto'; holder.style.display = 'flex'; holder.style.gap = '6px'; holder.style.paddingBottom = '6px';
   holder.append(saveBtn, delBtn);
@@ -737,6 +853,11 @@ function wire() {
 (async function init() {
   wire();
   initMonaco();
+  // On narrow screens the fixed panels would cover the editor/topbar.
+  if (window.matchMedia('(max-width: 980px)').matches) {
+    $('agentPanel').classList.add('closed');
+    $('sidebar').classList.add('closed');
+  }
   if (state.token) await validateAndLoad();
   else setStatus('Not connected — paste a GitHub token');
-})();
+})().catch((e) => toast('Startup failed: ' + (e.message || e)));
