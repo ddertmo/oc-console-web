@@ -10,12 +10,18 @@ No server to host; it is a static site (GitHub Pages ready).
 1. Open the deployed page.
 2. Connect GitHub either way (token stored only in this browser's
    `localStorage`, sent only to `api.github.com`):
-   - **Login with GitHub (recommended):** tap **Login with GitHub** →
-     tap the approve link (code prefilled) → approve on GitHub → this
-     page signs you in automatically. It reuses the OC Console Android
-     app's GitHub App (approve-code device flow, public Client ID — no
-     client secret anywhere). Advanced users can override the Client ID
-     in ⚙ settings (e.g. their own OAuth App with Device Flow enabled).
+   - **Login with GitHub:** tap **Login with GitHub** → tap the approve
+     link (code prefilled) → approve on GitHub → this page signs you in
+     automatically. It reuses the OC Console Android app's GitHub App
+     (approve-code device flow, public Client ID — no client secret
+     anywhere). ⚠ GitHub's login endpoints send no CORS headers, so a
+     browser page cannot read the device code directly ("Failed to
+     fetch" — verified on device). For the automatic flow, deploy the
+     free proxy in `worker.js` (Cloudflare Workers: create a Worker,
+     paste the file, Deploy — no account secrets involved, it only
+     forwards the two device-flow endpoints) and paste its URL into
+     ⚙ settings → **OAuth proxy URL**. Until then, use one-tap token
+     creation below — same result, one extra copy-paste.
    - **Paste a token:** classic `repo` + `workflow`, or fine-grained
      equivalent.
 3. Pick a repository + branch. Files load in the left tree; click a file to

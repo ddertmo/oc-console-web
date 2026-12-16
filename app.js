@@ -7,12 +7,18 @@
 
 const $ = (id) => document.getElementById(id);
 const API = 'https://api.github.com';
-const LS = { token: 'ocw_token', consoleRepo: 'ocw_console_repo', consoleIssue: 'ocw_console_issue', clientId: 'ocw_client_id', specSlug: 'ocw_spec_slug' };
+const LS = { token: 'ocw_token', consoleRepo: 'ocw_console_repo', consoleIssue: 'ocw_console_issue', clientId: 'ocw_client_id', specSlug: 'ocw_spec_slug', proxy: 'ocw_proxy' };
 // Public GitHub App Client ID (not a secret — the same approve-code app
 // the OC Console Android app uses, shipped in its public source). This
 // makes "Login with GitHub" one tap with no setup. A manually pasted
 // Client ID in Settings overrides this default.
 const DEFAULT_GITHUB_CLIENT_ID = 'Iv23liEGK9Idv8IDxB9L';
+
+// GitHub client IDs are long alphanumeric tokens (e.g. Iv23…). Browser
+// autofill can dump junk like "admin" into the field — never accept it.
+function validClientId(v) {
+  return typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{19,}$/.test(v.trim());
+}
 
 const state = {
   token: localStorage.getItem(LS.token) || '',
@@ -29,7 +35,8 @@ const state = {
   threadTimer: null,
   pollUntil: 0,
   lastSeenCommentId: 0,
-  clientId: localStorage.getItem(LS.clientId) || DEFAULT_GITHUB_CLIENT_ID,
+  clientId: validClientId(localStorage.getItem(LS.clientId)) ? localStorage.getItem(LS.clientId).trim() : DEFAULT_GITHUB_CLIENT_ID,
+  proxyUrl: (localStorage.getItem(LS.proxy) || '').replace(/\/+$/, ''),
   specSlug: localStorage.getItem(LS.specSlug) || '',
   devicePollCancelled: false,
 };
@@ -501,7 +508,12 @@ End your summary with SPEC-READY and the spec folder path.${ctx.length ? `\n\n(C
    Form-encoded POSTs are CORS-simple requests (no preflight), which is
    what a static Pages site can do. Token paste stays as fallback. */
 async function devicePost(path, params) {
-  const res = await fetch(`https://github.com${path}`, {
+  // github.com login endpoints send no CORS headers, so direct browser
+  // calls fail with "Failed to fetch" (verified on device). When a proxy
+  // URL is configured (worker.js), route through it; it only forwards
+  // these two endpoints and adds CORS headers. No secret is involved.
+  const base = state.proxyUrl || 'https://github.com';
+  const res = await fetch(`${base}${path}`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params),
@@ -510,12 +522,15 @@ async function devicePost(path, params) {
 }
 
 async function startDeviceLogin() {
-  const clientId = ($('clientIdInput').value.trim() || state.clientId || '').trim();
-  if (!clientId) {
-    $('settingsError').textContent = 'Paste your OAuth App Client ID above first (GitHub Settings → Developer settings → OAuth Apps → enable Device Flow). The Client ID is public — not a secret.';
-    $('clientIdInput').focus();
-    return;
+  let clientId = ($('clientIdInput').value.trim() || state.clientId || '').trim();
+  if (!validClientId(clientId)) {
+    // Autofill junk (e.g. "admin") or empty: fall back to the built-in
+    // OC Console GitHub App Client ID instead of sending garbage.
+    clientId = DEFAULT_GITHUB_CLIENT_ID;
+    $('clientIdInput').value = clientId;
   }
+  state.proxyUrl = ($('proxyInput').value.trim() || '').replace(/\/+$/, '');
+  if (state.proxyUrl) localStorage.setItem(LS.proxy, state.proxyUrl);
   state.clientId = clientId;
   localStorage.setItem(LS.clientId, clientId);
   state.devicePollCancelled = false;
@@ -532,7 +547,9 @@ async function startDeviceLogin() {
     if (clientId !== DEFAULT_GITHUB_CLIENT_ID) params.scope = 'repo workflow';
     dev = await devicePost('/login/device/code', params);
   } catch (e) {
-    $('deviceStatus').textContent = `Could not reach GitHub (${e.message}). Check your connection, or paste a token below instead.`;
+    $('deviceStatus').textContent = state.proxyUrl
+      ? `Could not reach the proxy/GitHub (${e.message}). Check the proxy URL, or paste a token below instead.`
+      : 'GitHub blocks this call from websites (no CORS headers — this is expected). Two options: deploy the free proxy from worker.js in the repo and paste its URL above, or use Create-token/Paste token below. No code can appear until one of those works.';
     return;
   }
   if (!dev.device_code) {
@@ -617,7 +634,8 @@ function detectSpec() {
 /* ---------------- Settings ---------------- */
 function openSettings() {
   $('tokenInput').value = state.token;
-  $('clientIdInput').value = state.clientId || '';
+  $('clientIdInput').value = validClientId(state.clientId) ? state.clientId : DEFAULT_GITHUB_CLIENT_ID;
+  $('proxyInput').value = state.proxyUrl || '';
   $('consoleRepoInput').value = state.consoleRepo;
   $('consoleIssueInput').value = state.consoleIssue;
   $('settingsError').textContent = '';
@@ -628,8 +646,12 @@ async function saveSettings(ev) {
   const token = $('tokenInput').value.trim();
   state.consoleRepo = $('consoleRepoInput').value.trim() || state.consoleRepo;
   state.consoleIssue = $('consoleIssueInput').value.trim() || state.consoleIssue;
-  state.clientId = $('clientIdInput').value.trim() || state.clientId;
-  if (state.clientId) localStorage.setItem(LS.clientId, state.clientId);
+  const typedClientId = $('clientIdInput').value.trim();
+  state.clientId = validClientId(typedClientId) ? typedClientId : DEFAULT_GITHUB_CLIENT_ID;
+  localStorage.setItem(LS.clientId, state.clientId);
+  state.proxyUrl = $('proxyInput').value.trim().replace(/\/+$/, '');
+  if (state.proxyUrl) localStorage.setItem(LS.proxy, state.proxyUrl);
+  else localStorage.removeItem(LS.proxy);
   if (!token) {
     localStorage.setItem(LS.consoleRepo, state.consoleRepo);
     localStorage.setItem(LS.consoleIssue, state.consoleIssue);
@@ -662,6 +684,11 @@ function wire() {
   $('settingsBtn').onclick = openSettings;
   $('githubLoginBtn').onclick = () => { openSettings(); startDeviceLogin(); };
   $('deviceLoginBtn').onclick = startDeviceLogin;
+  $('makeTokenBtn').onclick = () => {
+    window.open('https://github.com/settings/tokens/new?description=OC%20Console%20Web&scopes=repo,workflow', '_blank');
+    toast('Generate the token on GitHub, copy it, then paste it below and Connect.');
+    setTimeout(() => $('tokenInput').focus(), 300);
+  };
   $('deviceCancelBtn').onclick = () => { state.devicePollCancelled = true; $('deviceStatus').textContent = 'Sign-in cancelled.'; };
   $('approveSpecBtn').onclick = async () => {
     if (!state.specSlug) return;

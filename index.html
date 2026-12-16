@@ -130,7 +130,10 @@
     </div>
     <button type="button" id="deviceLoginBtn" class="btn primary full">Login with GitHub</button>
     <label class="field-label" for="clientIdInput">OAuth App Client ID (for Login with GitHub)</label>
-    <input id="clientIdInput" type="text" autocomplete="off" placeholder="Create at github.com/settings/developers → OAuth Apps (enable Device Flow), paste the Client ID here — it is public, not a secret">
+    <input id="clientIdInput" type="text" name="ocw-client-id" autocomplete="off" data-lpignore="true" placeholder="Pre-filled with the OC Console app Client ID — leave as-is">
+    <label class="field-label" for="proxyInput">OAuth proxy URL (only if GitHub login says Failed to fetch)</label>
+    <input id="proxyInput" type="text" name="ocw-proxy" autocomplete="off" data-lpignore="true" placeholder="https://your-worker.workers.dev (see README — free Cloudflare Worker)">
+    <button type="button" id="makeTokenBtn" class="btn ghost full">Create token on GitHub ↗ (one-tap fallback)</button>
     <label class="field-label" for="tokenInput">…or paste a GitHub token (repo + workflow scopes)</label>
     <input id="tokenInput" type="password" autocomplete="off" placeholder="ghp_… or github_pat_…">
     <label class="field-label" for="consoleRepoInput">Console repo (bot inbox)</label>
