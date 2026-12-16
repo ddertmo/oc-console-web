@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OC Console Web IDE</title>
+<meta name="description" content="Browser IDE for OC Console: browse repos, edit code, run agent tasks, watch builds.">
+<meta name="theme-color" content="#0e1319">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2322c55e'/%3E%3Crect x='24' y='30' width='8' height='40' rx='4' fill='%230e1319'/%3E%3Crect x='42' y='20' width='8' height='60' rx='4' fill='%230e1319'/%3E%3Crect x='60' y='35' width='8' height='30' rx='4' fill='%230e1319'/%3E%3Crect x='76' y='45' width='8' height='10' rx='4' fill='%230e1319'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body>
+<header id="topbar">
+  <button id="sidebarToggle" class="icon-btn" title="Toggle files" aria-label="Toggle files">☰</button>
+  <div class="brand">
+    <div class="logo" aria-hidden="true">
+      <span></span><span></span><span></span><span></span>
+    </div>
+    <div>
+      <div class="brand-name">OC Console</div>
+      <div class="brand-sub">Web IDE</div>
+    </div>
+  </div>
+  <div class="picker">
+    <label class="sr-only" for="repoSelect">Repository</label>
+    <select id="repoSelect"><option value="">Select a repo…</option></select>
+  </div>
+  <div class="picker small">
+    <label class="sr-only" for="branchSelect">Branch</label>
+    <select id="branchSelect"><option value="">branch</option></select>
+  </div>
+  <div class="spacer"></div>
+  <span id="userChip" class="user-chip hidden"></span>
+  <button id="settingsBtn" class="btn ghost">⚙ Connect GitHub</button>
+</header>
+
+<div id="layout">
+  <aside id="sidebar">
+    <div class="side-head">
+      <span id="treeTitle">Files</span>
+      <span>
+        <button id="newFileBtn" class="mini-btn" title="New file">＋ File</button>
+        <button id="refreshTreeBtn" class="mini-btn" title="Refresh">↻</button>
+      </span>
+    </div>
+    <input id="fileSearch" type="search" placeholder="Filter files…" aria-label="Filter files">
+    <nav id="fileTree" aria-label="Files"></nav>
+    <div class="side-foot">
+      <div class="foot-title">Actions</div>
+      <div id="workflowList" class="workflow-list">Connect GitHub and pick a repo to see workflows.</div>
+      <div class="foot-title">Recent runs</div>
+      <div id="runList" class="workflow-list"></div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="editorTabs" class="editor-tabs"><span class="tab active" id="activeTabLabel">Welcome</span></div>
+    <div id="editorHost">
+      <div id="welcome">
+        <div class="welcome-logo" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <h1>OC Console Web IDE</h1>
+        <p>Paste your GitHub token to browse repos, edit code in the browser, run agent tasks through your console bot, and watch builds — all in one page.</p>
+        <button id="welcomeConnectBtn" class="btn primary big">Connect GitHub</button>
+        <p class="hint">Your token stays only in this browser's local storage. It is sent only to api.github.com.</p>
+      </div>
+      <div id="monaco" class="hidden" role="textbox" aria-label="Code editor"></div>
+      <pre id="binaryPreview" class="hidden"></pre>
+    </div>
+    <div id="logPane" class="hidden">
+      <div class="log-head">
+        <span id="logTitle">Run log</span>
+        <button id="logCloseBtn" class="mini-btn">Close</button>
+      </div>
+      <pre id="logText"></pre>
+    </div>
+    <footer id="statusbar">
+      <span id="statusText">Not connected</span>
+      <span class="spacer"></span>
+      <span id="fileInfo"></span>
+    </footer>
+  </main>
+
+  <aside id="agentPanel">
+    <div class="agent-head">
+      <div class="agent-tabs" role="tablist">
+        <button id="tabAgent" class="agent-tab active" role="tab">Agent</button>
+        <button id="tabChatLog" class="agent-tab" role="tab">Conversation</button>
+      </div>
+      <button id="agentToggle" class="icon-btn" title="Toggle panel" aria-label="Toggle panel">›</button>
+    </div>
+
+    <section id="paneAgent">
+      <div id="botStatus" class="bot-status">Connect GitHub, pick a repo, then send a task.</div>
+      <label class="field-label" for="agentMode">Mode</label>
+      <select id="agentMode" class="full">
+        <option value="task">Task — fix/build in the selected repo (via console bot)</option>
+        <option value="chat">Chat — ask/plan only, no code changes</option>
+      </select>
+      <label class="field-label" for="agentPrompt">Message to the agent</label>
+      <textarea id="agentPrompt" rows="5" placeholder="e.g. Fix the login crash when the token expires, keep the change small…"></textarea>
+      <label class="check-row"><input type="checkbox" id="includeFileCtx" checked> Include open file + branch as context</label>
+      <button id="sendAgentBtn" class="btn primary full">Send to agent</button>
+      <p class="hint">Sends a <code>/oc</code> comment to your console issue. The bot runs in GitHub Actions and replies here; merged work appears as a PR you can open.</p>
+      <div id="botThread" class="thread"></div>
+    </section>
+
+    <section id="paneChatLog" class="hidden">
+      <div id="fullThread" class="thread"></div>
+      <button id="refreshThreadBtn" class="btn ghost full">Refresh conversation</button>
+    </section>
+  </aside>
+</div>
+
+<dialog id="settingsDialog">
+  <form method="dialog" id="settingsForm">
+    <h2>Connect GitHub</h2>
+    <p class="hint">Paste a GitHub token (repo + workflow scopes). It is stored only in this browser.</p>
+    <label class="field-label" for="tokenInput">GitHub token</label>
+    <input id="tokenInput" type="password" autocomplete="off" placeholder="ghp_… or github_pat_…">
+    <label class="field-label" for="consoleRepoInput">Console repo (bot inbox)</label>
+    <input id="consoleRepoInput" type="text" placeholder="ddertmo/opencode-console">
+    <label class="field-label" for="consoleIssueInput">Console issue #</label>
+    <input id="consoleIssueInput" type="number" min="1" placeholder="6">
+    <div id="settingsError" class="error-text"></div>
+    <div class="dialog-actions">
+      <button type="button" id="disconnectBtn" class="btn danger-ghost">Disconnect</button>
+      <span class="spacer"></span>
+      <button type="button" id="cancelSettingsBtn" class="btn ghost">Cancel</button>
+      <button type="submit" id="saveSettingsBtn" class="btn primary">Connect</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
