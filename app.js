@@ -7,7 +7,11 @@
 
 const $ = (id) => document.getElementById(id);
 const API = 'https://api.github.com';
-const LS = { token: 'ocw_token', consoleRepo: 'ocw_console_repo', consoleIssue: 'ocw_console_issue' };
+const LS = { token: 'ocw_token', consoleRepo: 'ocw_console_repo', consoleIssue: 'ocw_console_issue', clientId: 'ocw_client_id', specSlug: 'ocw_spec_slug' };
+// Public OAuth Client ID (not a secret). Created in GitHub Settings →
+// Developer settings → OAuth Apps with Device Flow enabled. A manually
+// pasted Client ID in Settings overrides this default.
+const DEFAULT_GITHUB_CLIENT_ID = '';
 
 const state = {
   token: localStorage.getItem(LS.token) || '',
@@ -24,6 +28,9 @@ const state = {
   threadTimer: null,
   pollUntil: 0,
   lastSeenCommentId: 0,
+  clientId: localStorage.getItem(LS.clientId) || DEFAULT_GITHUB_CLIENT_ID,
+  specSlug: localStorage.getItem(LS.specSlug) || '',
+  devicePollCancelled: false,
 };
 
 function toast(msg) {
@@ -164,6 +171,7 @@ async function loadTree() {
     state.tree.clear();
     for (const item of data.tree || []) if (item.type === 'blob') state.tree.set(item.path, item);
     renderTree();
+    detectSpec();
     setStatus(`${state.tree.size} files · ${state.repo}@${state.branch}`);
   } catch (e) { toast(`Could not load file tree: ${e.message}`); }
 }
@@ -453,7 +461,18 @@ async function sendAgent() {
   const ctx = [];
   if (state.repo) ctx.push(`IDE repo: ${state.repo}${state.branch ? '@' + state.branch : ''}`);
   if ($('includeFileCtx').checked && state.current) ctx.push(`Open file: ${state.current.path}`);
-  if (mode === 'task') {
+  if (mode === 'spec') {
+    const slug = slugify(text);
+    state.specSlug = slug;
+    localStorage.setItem(LS.specSlug, slug);
+    body = `/oc ${state.repo ? `Build repo: ${state.repo}\n` : ''}Create a Kiro-style spec for this feature (plan only, do NOT implement code yet): ${text}
+
+Create ONLY these files (new files in this repo):
+- .kiro/specs/${slug}/requirements.md — user stories + acceptance criteria (or bugfix.md with current/expected/unchanged behavior if this is a bug)
+- .kiro/specs/${slug}/design.md — architecture, files to touch, data flow, risks, testing strategy
+- .kiro/specs/${slug}/tasks.md — discrete ordered implementation tasks as checkboxes, each small and independently checkable
+End your summary with SPEC-READY and the spec folder path.${ctx.length ? `\n\n(Context: ${ctx.join(' · ')})` : ''}`;
+  } else if (mode === 'task') {
     body = `/oc ${state.repo ? `Build repo: ${state.repo}\n` : ''}${text}${ctx.length ? `\n\n(${ctx.join(' · ')})` : ''}`;
   } else {
     body = `/oc [CHAT] ${text}${ctx.length ? `\n\n(Context: ${ctx.join(' · ')})` : ''}`;
@@ -476,9 +495,117 @@ async function sendAgent() {
   $('sendAgentBtn').textContent = 'Send to agent';
 }
 
+/* ---------------- GitHub login (device flow, no secret) ----------------
+   GitHub docs: device flow needs only client_id (no client_secret).
+   Form-encoded POSTs are CORS-simple requests (no preflight), which is
+   what a static Pages site can do. Token paste stays as fallback. */
+async function devicePost(path, params) {
+  const res = await fetch(`https://github.com${path}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(params),
+  });
+  return res.json();
+}
+
+async function startDeviceLogin() {
+  const clientId = ($('clientIdInput').value.trim() || state.clientId || '').trim();
+  if (!clientId) {
+    $('settingsError').textContent = 'Paste your OAuth App Client ID above first (GitHub Settings → Developer settings → OAuth Apps → enable Device Flow). The Client ID is public — not a secret.';
+    $('clientIdInput').focus();
+    return;
+  }
+  state.clientId = clientId;
+  localStorage.setItem(LS.clientId, clientId);
+  state.devicePollCancelled = false;
+  $('settingsError').textContent = '';
+  $('deviceLoginBox').classList.remove('hidden');
+  $('deviceCode').textContent = '…';
+  $('deviceStatus').textContent = 'Asking GitHub for a device code…';
+  let dev;
+  try {
+    dev = await devicePost('/login/device/code', { client_id: clientId, scope: 'repo workflow' });
+  } catch (e) {
+    $('deviceStatus').textContent = `Could not reach GitHub (${e.message}). Check your connection, or paste a token below instead.`;
+    return;
+  }
+  if (!dev.device_code) {
+    $('deviceStatus').textContent = `GitHub refused: ${dev.error_description || dev.error || 'unknown error'}. Is Device Flow enabled on the OAuth app?`;
+    return;
+  }
+  $('deviceCode').textContent = dev.user_code || '—';
+  $('deviceVerifyLink').href = dev.verification_uri || 'https://github.com/login/device';
+  $('deviceStatus').textContent = 'Approve in GitHub — this page will sign you in automatically…';
+  let interval = Math.max(5, dev.interval || 5);
+  const deadline = Date.now() + (dev.expires_in || 900) * 1000;
+  while (!state.devicePollCancelled && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, interval * 1000));
+    if (state.devicePollCancelled) break;
+    let tok;
+    try {
+      tok = await devicePost('/login/oauth/access_token', {
+        client_id: clientId,
+        device_code: dev.device_code,
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      });
+    } catch (e) { continue; }
+    if (tok.access_token) {
+      state.token = tok.access_token;
+      localStorage.setItem(LS.token, tok.access_token);
+      $('deviceStatus').textContent = 'Approved ✓ Signing you in…';
+      const ok = await validateAndLoad();
+      if (ok) { $('settingsDialog').close(); toast('Logged in with GitHub ✓'); }
+      return;
+    }
+    if (tok.error === 'slow_down') interval += 5;
+    else if (tok.error === 'access_denied') { $('deviceStatus').textContent = 'Cancelled on GitHub. You can try again.'; return; }
+    else if (tok.error === 'expired_token') { $('deviceStatus').textContent = 'Code expired — tap Login with GitHub to get a fresh code.'; return; }
+    else if (tok.error && tok.error !== 'authorization_pending') {
+      $('deviceStatus').textContent = `GitHub: ${tok.error_description || tok.error}. You can also paste a token below.`;
+      return;
+    }
+  }
+  if (!state.devicePollCancelled) $('deviceStatus').textContent = 'Timed out waiting for approval — tap Login with GitHub to retry.';
+}
+
+/* ---------------- Spec mode (Kiro-style flow via bot) ---------------- */
+function slugify(text) {
+  const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return slug || 'feature';
+}
+
+function detectSpec() {
+  // Prefer the most recently created .kiro/specs/<slug>/tasks.md in tree.
+  const slugs = new Map();
+  for (const path of state.tree.keys()) {
+    const m = path.match(/^\.kiro\/specs\/([^/]+)\/(requirements|bugfix|design|tasks)\.md$/);
+    if (m) {
+      if (!slugs.has(m[1])) slugs.set(m[1], new Set());
+      slugs.get(m[1]).add(m[2]);
+    }
+  }
+  const el = $('specStatus');
+  const approve = $('approveSpecBtn');
+  if (!slugs.size) {
+    el.textContent = state.specSlug
+      ? `Spec "${state.specSlug}" was requested — waiting for the bot to create .kiro/specs/${state.specSlug}/ files. Refresh the tree after it replies.`
+      : 'No spec yet. Choose Spec mode, describe the feature, and the bot creates .kiro/specs/<name>/ files in the repo.';
+    el.className = 'bot-status';
+    approve.classList.add('hidden');
+    return;
+  }
+  const slug = state.specSlug && slugs.has(state.specSlug) ? state.specSlug : [...slugs.keys()][0];
+  const have = slugs.get(slug);
+  const ready = have.has('tasks') && (have.has('requirements') || have.has('bugfix')) && have.has('design');
+  el.textContent = `Spec "${slug}": requirements ${have.has('requirements') || have.has('bugfix') ? '✓' : '…'} · design ${have.has('design') ? '✓' : '…'} · tasks ${have.has('tasks') ? '✓' : '…'}${ready ? ' — ready to approve & build.' : ' — still being created by the bot.'}`;
+  el.className = `bot-status ${ready ? 'done' : 'working'}`;
+  approve.classList.toggle('hidden', !ready);
+}
+
 /* ---------------- Settings ---------------- */
 function openSettings() {
   $('tokenInput').value = state.token;
+  $('clientIdInput').value = state.clientId || '';
   $('consoleRepoInput').value = state.consoleRepo;
   $('consoleIssueInput').value = state.consoleIssue;
   $('settingsError').textContent = '';
@@ -489,7 +616,16 @@ async function saveSettings(ev) {
   const token = $('tokenInput').value.trim();
   state.consoleRepo = $('consoleRepoInput').value.trim() || state.consoleRepo;
   state.consoleIssue = $('consoleIssueInput').value.trim() || state.consoleIssue;
-  if (!token) { $('settingsError').textContent = 'Paste a GitHub token first.'; return; }
+  state.clientId = $('clientIdInput').value.trim() || state.clientId;
+  if (state.clientId) localStorage.setItem(LS.clientId, state.clientId);
+  if (!token) {
+    localStorage.setItem(LS.consoleRepo, state.consoleRepo);
+    localStorage.setItem(LS.consoleIssue, state.consoleIssue);
+    $('settingsError').textContent = '';
+    $('settingsDialog').close();
+    toast('Settings saved. Paste a token or use Login with GitHub to connect.');
+    return;
+  }
   state.token = token;
   localStorage.setItem(LS.token, token);
   localStorage.setItem(LS.consoleRepo, state.consoleRepo);
@@ -512,6 +648,16 @@ function disconnect() {
 /* ---------------- Wire up ---------------- */
 function wire() {
   $('settingsBtn').onclick = openSettings;
+  $('githubLoginBtn').onclick = openSettings;
+  $('deviceLoginBtn').onclick = startDeviceLogin;
+  $('deviceCancelBtn').onclick = () => { state.devicePollCancelled = true; $('deviceStatus').textContent = 'Sign-in cancelled.'; };
+  $('approveSpecBtn').onclick = async () => {
+    if (!state.specSlug) return;
+    const slug = state.specSlug;
+    $('agentPrompt').value = `Approved spec at .kiro/specs/${slug}/. Implement tasks.md in order: smallest safe changes per task, run tests per task, tick off tasks in tasks.md as you complete them. Do not start anything not in the spec.`;
+    $('agentMode').value = 'task';
+    await sendAgent();
+  };
   $('welcomeConnectBtn').onclick = openSettings;
   $('cancelSettingsBtn').onclick = () => $('settingsDialog').close();
   $('disconnectBtn').onclick = disconnect;

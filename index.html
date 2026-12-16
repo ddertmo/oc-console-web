@@ -33,6 +33,7 @@
   </div>
   <div class="spacer"></div>
   <span id="userChip" class="user-chip hidden"></span>
+  <button id="githubLoginBtn" class="btn primary">Login with GitHub</button>
   <button id="settingsBtn" class="btn ghost">⚙ Connect GitHub</button>
 </header>
 
@@ -96,8 +97,11 @@
       <label class="field-label" for="agentMode">Mode</label>
       <select id="agentMode" class="full">
         <option value="task">Task — fix/build in the selected repo (via console bot)</option>
+        <option value="spec">Spec — plan first: requirements → design → tasks (Kiro-style, no code yet)</option>
         <option value="chat">Chat — ask/plan only, no code changes</option>
       </select>
+      <div id="specStatus" class="bot-status">No spec yet. Choose Spec mode, describe the feature, and the bot creates .kiro/specs/&lt;name&gt;/ files in the repo.</div>
+      <button id="approveSpecBtn" class="btn ghost full hidden">✓ Approved — implement spec tasks</button>
       <label class="field-label" for="agentPrompt">Message to the agent</label>
       <textarea id="agentPrompt" rows="5" placeholder="e.g. Fix the login crash when the token expires, keep the change small…"></textarea>
       <label class="check-row"><input type="checkbox" id="includeFileCtx" checked> Include open file + branch as context</label>
@@ -116,8 +120,18 @@
 <dialog id="settingsDialog">
   <form method="dialog" id="settingsForm">
     <h2>Connect GitHub</h2>
-    <p class="hint">Paste a GitHub token (repo + workflow scopes). It is stored only in this browser.</p>
-    <label class="field-label" for="tokenInput">GitHub token</label>
+    <p class="hint">Easiest: <b>Login with GitHub</b> (device code — no secret in this page). Or paste a token. Either way it is stored only in this browser.</p>
+    <div id="deviceLoginBox" class="device-box hidden">
+      <div>Enter this code at GitHub:</div>
+      <div id="deviceCode" class="device-code">—</div>
+      <a id="deviceVerifyLink" href="https://github.com/login/device" target="_blank" rel="noopener">Open github.com/login/device ↗</a>
+      <div id="deviceStatus" class="hint">Waiting for approval…</div>
+      <button type="button" id="deviceCancelBtn" class="mini-btn">Cancel sign-in</button>
+    </div>
+    <button type="button" id="deviceLoginBtn" class="btn primary full">Login with GitHub</button>
+    <label class="field-label" for="clientIdInput">OAuth App Client ID (for Login with GitHub)</label>
+    <input id="clientIdInput" type="text" autocomplete="off" placeholder="Create at github.com/settings/developers → OAuth Apps (enable Device Flow), paste the Client ID here — it is public, not a secret">
+    <label class="field-label" for="tokenInput">…or paste a GitHub token (repo + workflow scopes)</label>
     <input id="tokenInput" type="password" autocomplete="off" placeholder="ghp_… or github_pat_…">
     <label class="field-label" for="consoleRepoInput">Console repo (bot inbox)</label>
     <input id="consoleRepoInput" type="text" placeholder="ddertmo/opencode-console">

@@ -8,9 +8,16 @@ No server to host; it is a static site (GitHub Pages ready).
 ## Use
 
 1. Open the deployed page.
-2. Tap **Connect GitHub** and paste a GitHub token (classic `repo` +
-   `workflow`, or fine-grained equivalent). The token is stored only in
-   this browser's `localStorage` and sent only to `api.github.com`.
+2. Connect GitHub either way (token stored only in this browser's
+   `localStorage`, sent only to `api.github.com`):
+   - **Login with GitHub (recommended):** create an OAuth App at
+     github.com/settings/developers → New OAuth App (homepage +
+     callback = this site's URL), tick **Enable Device Flow**, paste its
+     **Client ID** (public, not a secret) into ⚙ settings, then tap
+     **Login with GitHub** and approve the code. No client secret is
+     needed or stored — the device flow is designed for this.
+   - **Paste a token:** classic `repo` + `workflow`, or fine-grained
+     equivalent.
 3. Pick a repository + branch. Files load in the left tree; click a file to
    edit it; **Save (Ctrl+S)** commits directly to the selected branch.
 4. Agent panel: Task mode posts a `/oc` task to your console issue
@@ -19,6 +26,15 @@ No server to host; it is a static site (GitHub Pages ready).
    in the panel. The bot itself runs in GitHub Actions (existing setup).
 5. Actions panel (left sidebar): list workflows, dispatch them on the
    selected branch, click a run to view its log (`terminal substitute`).
+
+### Spec flow (Kiro-style, via GitHub chats)
+
+Agent panel → mode **Spec**: describe the feature; the bot creates only
+`.kiro/specs/<name>/requirements.md` (+ `design.md` + `tasks.md`) in the
+repo and replies SPEC-READY. Open those files in the editor, comment in
+chat to revise them, then tap **✓ Approved — implement spec tasks**: the
+bot implements `tasks.md` in order as a normal task PR. The spec status
+bar in the agent panel tracks which spec files exist in the tree.
 
 Settings (⚙): token, console repo (default `ddertmo/opencode-console`),
 console issue # (default `6`). **Disconnect** removes the token.
