@@ -1,0 +1,60 @@
+name: Build Web (test)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web test build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect package manager
+        id: pm
+        run: |
+          if [ -f pnpm-lock.yaml ]; then echo "mgr=pnpm" >> "$GITHUB_OUTPUT";
+          elif [ -f yarn.lock ]; then echo "mgr=yarn" >> "$GITHUB_OUTPUT";
+          else echo "mgr=npm" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: ${{ steps.pm.outputs.mgr }}
+      - name: Install dependencies
+        run: |
+          case "${{ steps.pm.outputs.mgr }}" in
+            pnpm) corepack enable; pnpm install --frozen-lockfile ;;
+            yarn) yarn install --frozen-lockfile ;;
+            *) npm ci ;;
+          esac
+      - name: Test (if configured)
+        run: |
+          case "${{ steps.pm.outputs.mgr }}" in
+            pnpm) pnpm test --if-present ;;
+            yarn) yarn test --if-present ;;
+            *) npm test --if-present ;;
+          esac
+      - name: Build (if configured)
+        run: |
+          case "${{ steps.pm.outputs.mgr }}" in
+            pnpm) pnpm build --if-present ;;
+            yarn) yarn build --if-present ;;
+            *) npm run build --if-present ;;
+          esac
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: |
+            dist/
+            build/
+          if-no-files-found: ignore
+          retention-days: 14
