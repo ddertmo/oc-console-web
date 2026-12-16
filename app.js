@@ -8,10 +8,11 @@
 const $ = (id) => document.getElementById(id);
 const API = 'https://api.github.com';
 const LS = { token: 'ocw_token', consoleRepo: 'ocw_console_repo', consoleIssue: 'ocw_console_issue', clientId: 'ocw_client_id', specSlug: 'ocw_spec_slug' };
-// Public OAuth Client ID (not a secret). Created in GitHub Settings →
-// Developer settings → OAuth Apps with Device Flow enabled. A manually
-// pasted Client ID in Settings overrides this default.
-const DEFAULT_GITHUB_CLIENT_ID = '';
+// Public GitHub App Client ID (not a secret — the same approve-code app
+// the OC Console Android app uses, shipped in its public source). This
+// makes "Login with GitHub" one tap with no setup. A manually pasted
+// Client ID in Settings overrides this default.
+const DEFAULT_GITHUB_CLIENT_ID = 'Iv23liEGK9Idv8IDxB9L';
 
 const state = {
   token: localStorage.getItem(LS.token) || '',
@@ -524,7 +525,12 @@ async function startDeviceLogin() {
   $('deviceStatus').textContent = 'Asking GitHub for a device code…';
   let dev;
   try {
-    dev = await devicePost('/login/device/code', { client_id: clientId, scope: 'repo workflow' });
+    // GitHub Apps take their permissions from the app registration (no
+    // scope param, same as the Android app); a custom OAuth App gets the
+    // classic repo+workflow scopes requested explicitly.
+    const params = { client_id: clientId };
+    if (clientId !== DEFAULT_GITHUB_CLIENT_ID) params.scope = 'repo workflow';
+    dev = await devicePost('/login/device/code', params);
   } catch (e) {
     $('deviceStatus').textContent = `Could not reach GitHub (${e.message}). Check your connection, or paste a token below instead.`;
     return;
@@ -534,7 +540,13 @@ async function startDeviceLogin() {
     return;
   }
   $('deviceCode').textContent = dev.user_code || '—';
-  $('deviceVerifyLink').href = dev.verification_uri || 'https://github.com/login/device';
+  // One tap to approve: GitHub returns a prefilled verification link for
+  // GitHub Apps (verification_uri_complete); fall back to appending the
+  // user code so the device page opens with it already entered.
+  const baseVerify = dev.verification_uri || 'https://github.com/login/device';
+  $('deviceVerifyLink').href = dev.verification_uri_complete ||
+    (dev.user_code ? `${baseVerify}?user_code=${encodeURIComponent(dev.user_code)}` : baseVerify);
+  $('deviceVerifyLink').textContent = 'Tap to approve on GitHub ↗';
   $('deviceStatus').textContent = 'Approve in GitHub — this page will sign you in automatically…';
   let interval = Math.max(5, dev.interval || 5);
   const deadline = Date.now() + (dev.expires_in || 900) * 1000;
@@ -648,7 +660,7 @@ function disconnect() {
 /* ---------------- Wire up ---------------- */
 function wire() {
   $('settingsBtn').onclick = openSettings;
-  $('githubLoginBtn').onclick = openSettings;
+  $('githubLoginBtn').onclick = () => { openSettings(); startDeviceLogin(); };
   $('deviceLoginBtn').onclick = startDeviceLogin;
   $('deviceCancelBtn').onclick = () => { state.devicePollCancelled = true; $('deviceStatus').textContent = 'Sign-in cancelled.'; };
   $('approveSpecBtn').onclick = async () => {

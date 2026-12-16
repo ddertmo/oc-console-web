@@ -10,12 +10,12 @@ No server to host; it is a static site (GitHub Pages ready).
 1. Open the deployed page.
 2. Connect GitHub either way (token stored only in this browser's
    `localStorage`, sent only to `api.github.com`):
-   - **Login with GitHub (recommended):** create an OAuth App at
-     github.com/settings/developers → New OAuth App (homepage +
-     callback = this site's URL), tick **Enable Device Flow**, paste its
-     **Client ID** (public, not a secret) into ⚙ settings, then tap
-     **Login with GitHub** and approve the code. No client secret is
-     needed or stored — the device flow is designed for this.
+   - **Login with GitHub (recommended):** tap **Login with GitHub** →
+     tap the approve link (code prefilled) → approve on GitHub → this
+     page signs you in automatically. It reuses the OC Console Android
+     app's GitHub App (approve-code device flow, public Client ID — no
+     client secret anywhere). Advanced users can override the Client ID
+     in ⚙ settings (e.g. their own OAuth App with Device Flow enabled).
    - **Paste a token:** classic `repo` + `workflow`, or fine-grained
      equivalent.
 3. Pick a repository + branch. Files load in the left tree; click a file to
